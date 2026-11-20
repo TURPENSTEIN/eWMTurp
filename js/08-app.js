@@ -20,6 +20,13 @@
  * second IIFE *after* the main one rather than part of it.
  */
 
+// Native control bindings. Hoisted above `App` so `init()` can call it
+// regardless of where the declaration sits lexically.
+function bindInput(id, event, handler) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(event, handler);
+}
+
 const App = {
   engine: new GameEngine(),
   screens: {},
@@ -40,23 +47,25 @@ const App = {
     if (typeof speechSynthesis !== 'undefined') {
       speechSynthesis.onvoiceschanged = () => this.engine.initVoices();
     }
-    const voiceSel = document.getElementById('sel-voice');
-    if (voiceSel) {
-      voiceSel.addEventListener('change', (e) => {
-        if (this.engine.voices[e.target.value]) {
-          this.engine.selectedVoice = this.engine.voices[e.target.value];
-          AudioEngine.setVoice(this.engine.selectedVoice);
-        }
-        this.saveSettings();
-      });
-    }
+    bindInput('sel-voice', 'change', (e) => {
+      const v = this.engine.voices[e.target.value];
+      AudioEngine.setVoice(v);
+      this.saveSettings();
+    });
+    bindInput('rng-pitch', 'input', (e) => {
+      const val = parseFloat(e.target.value);
+      setText('disp-pitch', val.toFixed(1));
+      AudioEngine.setVoiceParams(val, parseFloat(document.getElementById('rng-rate').value));
+      this.saveSettings();
+    });
+    bindInput('rng-rate', 'input', (e) => {
+      const val = parseFloat(e.target.value);
+      setText('disp-rate', val.toFixed(1));
+      AudioEngine.setVoiceParams(parseFloat(document.getElementById('rng-pitch').value), val);
+      this.saveSettings();
+    });
 
-    // Native control bindings. These are deliberately registered from JS so the app
-    // does not depend on inline handlers or script execution order.
-    const bindInput = (id, event, handler) => {
-      const el = document.getElementById(id);
-      if (el) el.addEventListener(event, handler);
-    };
+    // Native control bindings.
     bindInput('rng-start-n', 'input', e => { setText('disp-start-n', e.target.value); this.onVariableNToggle(); });
     bindInput('rng-emo-load', 'input', e => { setText('disp-emo-load', e.target.value + '%'); });
     bindInput('sel-grid-type', 'change', () => this.onGridTypeChange());
@@ -79,6 +88,34 @@ const App = {
     bindInput('chk-shp', 'change', () => this.onStimChange());
     bindInput('chk-col', 'change', () => this.onStimChange());
     bindInput('chk-img', 'change', () => this.onStimChange());
+
+    // Grid cell size -> CSS custom property (--grid-scale)
+    bindInput('rng-grid-scale', 'input', e => {
+      const v = parseInt(e.target.value) || 100;
+      setText('disp-grid-scale', v + '%');
+      document.documentElement.style.setProperty('--grid-scale', String(v / 100));
+      this.saveSettings();
+    });
+
+    // Affective background audio
+    bindInput('chk-bg-audio', 'change', e => {
+      AffectiveAudio.setConfig(e.target.checked, getValue('sel-bg-audio', 'tension'), (parseInt(getValue('rng-bg-volume', '40')) || 0) / 100);
+      this.saveSettings();
+    });
+    bindInput('sel-bg-audio', 'change', e => {
+      AffectiveAudio.setConfig(getChecked('chk-bg-audio', false), e.target.value, (parseInt(getValue('rng-bg-volume', '40')) || 0) / 100);
+      this.saveSettings();
+    });
+    bindInput('rng-bg-volume', 'input', e => {
+      setText('disp-bg-volume', e.target.value + '%');
+      AffectiveAudio.setConfig(getChecked('chk-bg-audio', false), getValue('sel-bg-audio', 'tension'), (parseInt(e.target.value) || 0) / 100);
+      this.saveSettings();
+    });
+
+    // Minimalist HUD toggles
+    bindInput('chk-show-timer', 'change', () => this.applyHudVisibility());
+    bindInput('chk-show-trial', 'change', () => this.applyHudVisibility());
+    bindInput('chk-show-accuracy', 'change', () => this.applyHudVisibility());
 
     // Persist every user-facing configuration control.
     this.bindSettingsPersistence();
@@ -203,6 +240,12 @@ const App = {
 
     // Keyboard
     window.addEventListener('keydown', (e) => {
+      // Prevent browser defaults for Space/Nav keys to stop focus-locking and unintended UI interactions
+      if ([' ', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.code) || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+
       if (e.key === 'Escape') {
         const ageGate = document.getElementById('age-gate');
         if (ageGate?.classList.contains('active')) {
@@ -267,6 +310,14 @@ const App = {
     this.update3DSpeedDisplay();
     this.applyStimulusSize();
     this.onISIModeChange();
+    this.applyHudVisibility();
+    // Affective background audio is configured from the persisted controls;
+    // it only starts once a session does.
+    AffectiveAudio.setConfig(
+      getChecked('chk-bg-audio', false),
+      getValue('sel-bg-audio', 'tension'),
+      (parseInt(getValue('rng-bg-volume', '40')) || 0) / 100
+    );
     this.saveSettings();
 
     // Preload images non-blocking; never create an unhandled rejection.
@@ -285,6 +336,10 @@ const App = {
       'chk-variable-n','rng-var-min','inp-var-max','chk-adaptive','sel-isi-mode',
       'rng-isi-fixed','rng-isi-min','rng-isi-max','rng-stim-dur','rng-session-duration',
       'chk-tally','chk-buzzer','chk-feedback','chk-word-interference','chk-dichotic','rng-interference','rng-match-rate','sel-voice',
+      'rng-pitch','rng-rate',
+      'rng-grid-scale',
+      'chk-bg-audio','sel-bg-audio','rng-bg-volume',
+      'chk-show-timer','chk-show-trial','chk-show-accuracy',
       'chk-pos','chk-aud','chk-shp','chk-col','chk-img'
     ];
   },
@@ -305,7 +360,10 @@ const App = {
         stimulusType: this.engine.stimulusType || 'human_faces',
         animeMode: this.engine.animeMode || 'standard',
         keys: this.engine.keys,
-        voiceName: voice?.name || null
+        voiceName: voice?.name || null,
+        voicePitch: parseFloat(document.getElementById('rng-pitch')?.value) || AudioEngine.voicePitch || 1,
+        voiceRate: parseFloat(document.getElementById('rng-rate')?.value) || AudioEngine.voiceRate || 1,
+        gridScale: parseInt(document.getElementById('rng-grid-scale')?.value) || 100
       }));
     } catch(e) {}
   },
@@ -345,6 +403,27 @@ const App = {
         ? saved.animeMode
         : 'standard';
       this._savedVoiceName = saved?.voiceName || null;
+
+      // Apply saved voice tuning and grid scale to the live engine / CSS.
+      const savedPitch = Number.isFinite(parseFloat(values['rng-pitch']))
+        ? parseFloat(values['rng-pitch'])
+        : (Number.isFinite(saved?.voicePitch) ? saved.voicePitch : 1);
+      const savedRate = Number.isFinite(parseFloat(values['rng-rate']))
+        ? parseFloat(values['rng-rate'])
+        : (Number.isFinite(saved?.voiceRate) ? saved.voiceRate : 1);
+      AudioEngine.setVoiceParams(savedPitch, savedRate);
+      const pitchEl = document.getElementById('rng-pitch');
+      const rateEl = document.getElementById('rng-rate');
+      if (pitchEl) pitchEl.value = String(savedPitch);
+      if (rateEl) rateEl.value = String(savedRate);
+      setText('disp-pitch', savedPitch.toFixed(1));
+      setText('disp-rate', savedRate.toFixed(1));
+
+      const savedGridScale = Number.isFinite(parseInt(values['rng-grid-scale']))
+        ? parseInt(values['rng-grid-scale'])
+        : (Number.isFinite(saved?.gridScale) ? saved.gridScale : 100);
+      document.documentElement.style.setProperty('--grid-scale', String(savedGridScale / 100));
+      setText('disp-grid-scale', savedGridScale + '%');
     } catch(e) {
       this._savedMode = 'dual'; this._savedStimulusType = 'human_faces'; this._savedAnimeMode = 'standard'; this._savedVoiceName = null;
     }
@@ -379,6 +458,7 @@ const App = {
     // another screen becomes visible.
     if (id !== 'game') {
       AudioEngine.stopAll();
+      AffectiveAudio.stop();
       cleanupRenderers();
     }
 
@@ -765,6 +845,22 @@ const App = {
     });
   },
 
+  /*
+   * Minimalist HUD: hide the live readouts the player has switched off.
+   *
+   * The values keep being computed — `updateTimer` and `updateAccuracyHUD`
+   * still run every tick — so the results screen is unaffected. Only the
+   * on-screen elements are hidden, which is the point: the numbers are a
+   * distraction during the run, not a different measurement.
+   */
+  applyHudVisibility() {
+    const screen = document.getElementById('screen-game');
+    if (!screen) return;
+    screen.classList.toggle('hud-hide-timer', !getChecked('chk-show-timer', true));
+    screen.classList.toggle('hud-hide-trial', !getChecked('chk-show-trial', true));
+    screen.classList.toggle('hud-hide-acc', !getChecked('chk-show-accuracy', true));
+  },
+
   startBind(btn) {
     if (this.engine.listeningBind) {
       const old = document.querySelector('.keybind-btn.listening');
@@ -794,6 +890,19 @@ const App = {
     const target = e.target;
     const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target?.isContentEditable || e.isComposing) return;
+
+    // Tally mode: handle Space explicitly before the trial guard
+    const lowerKey = String(e.key ?? '').toLowerCase();
+    if (
+      this.engine.isRunning &&
+      !this.engine.isPaused &&
+      this.engine.getSettings().tally &&
+      !this.engine.isTrialActive &&
+      (lowerKey === ' ' || lowerKey === 'space' || lowerKey === 'spacebar' || e.code === 'Space')
+    ) {
+      this.advanceTally();
+      return;
+    }
 
     if (!this.engine.isRunning || this.engine.isPaused || !this.engine.isTrialActive) return;
     if (this.engine.currentTrial < 0 || this.engine.currentTrial >= this.engine.blockTrials) return;
@@ -903,7 +1012,7 @@ const App = {
     } else if (pending.type === 'set-anime-mode') {
       this.setAnimeMode(pending.value, true, { skipAgeGate: true });
     } else if (pending.type === 'start-session') {
-      this.startSession({ skipAgeGate: true });
+      this.startSession({ skipAgeGate: true, skipCheck: true });
     }
   },
 
@@ -915,7 +1024,7 @@ const App = {
   async startSession(options = {}) {
     cleanupRenderers();
 
-    if (!options.skipAgeGate && this.isRestrictedStimulusSelection()) {
+    if (!options.skipCheck && !options.skipAgeGate && this.isRestrictedStimulusSelection()) {
       this.pendingAgeAction = { type: 'start-session' };
       this.openAgeGate();
       return;
@@ -1025,6 +1134,15 @@ const App = {
       AudioEngine.stopAll();
       AudioEngine.setDichotic(!!s.dichoticAudio);
       if (AudioEngine.ctx?.state === 'suspended') AudioEngine.ctx.resume().catch(() => {});
+
+      // Minimalist HUD + affective background audio for this run.
+      this.applyHudVisibility();
+      AffectiveAudio.setConfig(
+        getChecked('chk-bg-audio', false),
+        getValue('sel-bg-audio', 'tension'),
+        (parseInt(getValue('rng-bg-volume', '40')) || 0) / 100
+      );
+      AffectiveAudio.start();
 
       // IMPORTANT: make the game screen visible BEFORE initializing
       // Three.js. #scene-3d can otherwise report 0x0 while display:none.
@@ -1809,6 +1927,7 @@ const App = {
       clearTimeout(this.engine.trialAdvanceTimeout);
       try { window.speechSynthesis.cancel(); } catch(e) {}
       AudioEngine.stopAll();
+      AffectiveAudio.pause();
       if (btn) btn.textContent = 'RESUME';
       this.clearGrid();
       this.showInterMsg('PAUSED', 999999);
@@ -1818,6 +1937,7 @@ const App = {
       if (btn) btn.textContent = 'PAUSE';
       const inter = document.getElementById('inter-msg');
       if (inter) inter.classList.remove('active');
+      AffectiveAudio.resume();
       this.engine.activeStimuli.forEach(t => { if (this.engine.responses[t][this.engine.currentTrial]) this.engine.responses[t][this.engine.currentTrial] = false; });
       this.runTrial();
     }
@@ -1834,6 +1954,7 @@ const App = {
     clearInterval(this.engine.timerInterval);
     try { window.speechSynthesis.cancel(); } catch(e) {}
     AudioEngine.stopAll();
+    AffectiveAudio.stop();
 
     /*
      * Count what was actually played before reporting on it.

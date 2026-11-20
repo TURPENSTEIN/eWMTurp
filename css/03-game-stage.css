@@ -69,6 +69,12 @@
   .word-interference { font-size:.52rem; padding:3px 5px; letter-spacing:.5px; }
 }
 
+/* Minimalist HUD: hide the live readouts the player switched off.
+   The values keep being computed; only the on-screen elements are hidden. */
+#screen-game.hud-hide-timer #hud-timer,
+#screen-game.hud-hide-trial #hud-trial,
+#screen-game.hud-hide-acc #hud-acc { display:none !important; }
+
 /* Mobile interaction remains available even though side controls are hidden. */
 @media (max-width:767px) {
   .game-stage {

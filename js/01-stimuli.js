@@ -69,7 +69,7 @@ const HENTAI_COUNT = 30;
 
 const ANIME_FACE_ASSET_MANIFEST = Object.freeze({
   standard: Object.freeze([
-    'assets/stimuli/anime/a.webp', 'assets/stimuli/anime/b.webp', 'assets/stimuli/anime/c.webp',
+    'assets/stimuli/anime/a.webp', 'assets/stimuli/anime/b.webp', './assets/stimuli/anime/c.webp',
     'assets/stimuli/anime/d.webp', 'assets/stimuli/anime/e.webp', 'assets/stimuli/anime/f.webp',
     'assets/stimuli/anime/g.webp', 'assets/stimuli/anime/h.webp', 'assets/stimuli/anime/i.webp',
     'assets/stimuli/anime/j.webp', 'assets/stimuli/anime/k.webp', 'assets/stimuli/anime/l.webp'

@@ -146,9 +146,15 @@ const AudioEngine = {
    * chosen one.
    */
   preferredVoice: null,
+  voicePitch: 1,
+  voiceRate: 1,
 
   setVoice(voice) {
     this.preferredVoice = voice || null;
+  },
+  setVoiceParams(pitch, rate) {
+    this.voicePitch = pitch;
+    this.voiceRate = rate;
   },
 
   /**
@@ -166,23 +172,23 @@ const AudioEngine = {
   voiceScore(voice) {
     if (!voice) return -Infinity;
     const name = (voice.name || '').toLowerCase();
+    
+    // If the browser has a set of high-quality neural voices, prioritize them.
+    const qualityFilters = [
+      'neural', 'natural', 'premium', 'enhanced', 'wavenet', 'studio',
+      'google', 'samantha', 'siri', 'ava', 'allison', 'serena', 'daniel'
+    ];
+    
+    // Score based on name and service quality (proxy).
     let score = 0;
-
-    /*
-     * `+male1` and `+female2` are eSpeak's variant syntax, and on most Linux
-     * installs the voice is named "English (America)+male1" rather than
-     * anything containing "espeak" — so the obvious pattern misses the one
-     * voice this is most trying to avoid.
-     */
-    if (/espeak|mbrola|festival|pico|robosoft|flite/.test(name)) score -= 100;
-    if (/\+(male|female)\d?/.test(name)) score -= 100;
-    if (/natural|neural|premium|enhanced|wavenet|studio/.test(name)) score += 40;
-    if (/google/.test(name)) score += 30;
-    if (/samantha|siri|ava|allison|serena|daniel|karen|moira/.test(name)) score += 25;
-    if (/microsoft/.test(name) && /online/.test(name)) score += 30;
-    if (voice.localService === false) score += 20;
+    if (qualityFilters.some(filter => name.includes(filter))) score += 50;
+    if (voice.localService === false) score += 20; // Network/Cloud voices are often neural
     if ((voice.lang || '').toLowerCase().startsWith('en')) score += 10;
     if (voice.default) score += 2;
+    
+    // Penalize known low-quality legacy synthesizers.
+    if (/espeak|mbrola|festival|pico|robosoft|flite/.test(name)) score -= 100;
+    if (/\+(male|female)\d?/.test(name)) score -= 50;
 
     return score;
   },
@@ -668,8 +674,8 @@ const AudioEngine = {
            * syllable was being swallowed at speed — and pitch and volume are
            * stated rather than left to whatever the last utterance used.
            */
-          msg.rate = 1.0;
-          msg.pitch = 1.0;
+          msg.rate = this.voiceRate;
+          msg.pitch = this.voicePitch;
           msg.volume = 1.0;
           msg.lang = (chosen && chosen.lang) || 'en-US';
 
@@ -794,6 +800,186 @@ const AudioEngine = {
       osc.start(now);
       osc.stop(now + 0.15);
     } catch (e) {}
+  }
+};
+
+/*
+ * Affective background audio — an optional ambient distractor layer.
+ *
+ * Two kinds of source:
+ *  - Procedural (tension / jumpscare): generated with the Web Audio API, so
+ *    they work with no asset files at all.
+ *  - Asset-backed (baby_crying / screaming): played from
+ *    assets/stimuli/audio/ambient/<type>.mp3 when present, and falling back to
+ *    a procedural bed when the file is missing so the toggle is never silent.
+ *
+ * The controller is deliberately independent of the stimulus audio: it has its
+ * own gain so the distractor can be mixed under the words, and it is driven
+ * from startSession / togglePause / endSession rather than from the trial loop.
+ */
+const AffectiveAudio = {
+  config: { enabled: false, type: 'tension', volume: 0.4 },
+
+  _el: null,
+  _ctx: null,
+  _nodes: null,
+  _timer: null,
+
+  setConfig(enabled, type, volume) {
+    this.config = {
+      enabled: !!enabled,
+      type: type || 'tension',
+      volume: Math.max(0, Math.min(1, Number(volume) || 0))
+    };
+    if (this._el) {
+      try { this._el.volume = this.config.volume; } catch (e) {}
+    }
+    if (this._nodes && this._nodes.master && this._ctx) {
+      try {
+        this._nodes.master.gain.setTargetAtTime(
+          this.config.volume * 0.18,
+          this._ctx.currentTime,
+          0.1
+        );
+      } catch (e) {}
+    }
+  },
+
+  _procedural() {
+    const ctx = AudioEngine.ensureContext();
+    if (!ctx) return null;
+
+    const master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    filter.connect(master);
+
+    const oscA = ctx.createOscillator();
+    oscA.type = 'sawtooth';
+    oscA.frequency.value = 55;
+    const oscB = ctx.createOscillator();
+    oscB.type = 'sine';
+    oscB.frequency.value = 82.4;
+
+    // Slow drift on the saw's pitch, so the bed is not a static tone.
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.12;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 18;
+    lfo.connect(lfoGain);
+    lfoGain.connect(oscA.frequency);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    oscA.start();
+    oscB.start();
+    lfo.start();
+
+    return { master, filter, oscA, oscB, lfo };
+  },
+
+  _startProcedural(type) {
+    this._stopProcedural();
+    const nodes = this._procedural();
+    if (!nodes) return;
+    this._nodes = nodes;
+    this._ctx = AudioEngine.ctx;
+
+    const now = this._ctx.currentTime;
+    const level = (type === 'jumpscare') ? 0.05 : 0.18;
+    nodes.master.gain.setTargetAtTime(this.config.volume * level, now, 0.6);
+
+    if (type === 'jumpscare') {
+      // Dissonant stabs at irregular intervals.
+      const stab = () => {
+        if (!this._nodes || !this._ctx) return;
+        const t = this._ctx.currentTime;
+        const osc = this._ctx.createOscillator();
+        const gain = this._ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(880 + Math.random() * 440, t);
+        osc.frequency.exponentialRampToValueAtTime(110, t + 0.4);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(this.config.volume * 0.22, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        osc.connect(gain);
+        gain.connect(this._ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.55);
+        this._timer = setTimeout(stab, 900 + Math.random() * 2600);
+      };
+      this._timer = setTimeout(stab, 700);
+    }
+  },
+
+  _stopProcedural() {
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    if (this._nodes) {
+      const { master, oscA, oscB, lfo } = this._nodes;
+      const ctx = AudioEngine.ctx;
+      if (ctx) {
+        try { master.gain.setTargetAtTime(0, ctx.currentTime, 0.15); } catch (e) {}
+      }
+      const stopAt = ctx ? ctx.currentTime + 0.6 : 0;
+      try { oscA.stop(stopAt); } catch (e) {}
+      try { oscB.stop(stopAt); } catch (e) {}
+      try { lfo.stop(stopAt); } catch (e) {}
+      this._nodes = null;
+    }
+  },
+
+  start() {
+    this.stop();
+    if (!this.config.enabled) return;
+
+    const type = this.config.type;
+    if (type === 'baby_crying' || type === 'screaming') {
+      const url = 'assets/stimuli/audio/ambient/' + type + '.mp3';
+      const el = new Audio();
+      el.src = url;
+      el.loop = true;
+      el.volume = this.config.volume;
+      el.addEventListener('error', () => {
+        // No asset shipped for this type: fall back to a procedural bed so
+        // the toggle still produces sound rather than failing silently.
+        if (this._el === el) {
+          this._el = null;
+          this._startProcedural(type === 'screaming' ? 'jumpscare' : 'tension');
+        }
+      });
+      this._el = el;
+      el.play().catch(() => {});
+      return;
+    }
+
+    this._startProcedural(type);
+  },
+
+  pause() {
+    if (this._el) { try { this._el.pause(); } catch (e) {} }
+    if (this._nodes && this._ctx) {
+      try { this._nodes.master.gain.setTargetAtTime(0, this._ctx.currentTime, 0.1); } catch (e) {}
+    }
+  },
+
+  resume() {
+    if (!this.config.enabled) return;
+    if (this._el) { try { this._el.play().catch(() => {}); } catch (e) {} }
+    if (this._nodes && this._ctx) {
+      try {
+        this._nodes.master.gain.setTargetAtTime(this.config.volume * 0.18, this._ctx.currentTime, 0.2);
+      } catch (e) {}
+    }
+  },
+
+  stop() {
+    if (this._el) { try { this._el.pause(); } catch (e) {} this._el = null; }
+    this._stopProcedural();
   }
 };
 

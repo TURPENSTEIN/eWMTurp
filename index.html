@@ -5,15 +5,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>ATTENTIONAL SHIELD // eWMT</title>
-<link rel="stylesheet" href="css/01-base.css">
-<link rel="stylesheet" href="css/02-controls.css">
-<link rel="stylesheet" href="css/03-game-stage.css">
-<link rel="stylesheet" href="css/04-scene-3d.css">
-<link rel="stylesheet" href="css/05-scene-3d-compact.css">
-<link rel="stylesheet" href="css/06-grid-2d.css">
-<link rel="stylesheet" href="css/07-grid-visibility.css">
-<link rel="stylesheet" href="css/08-grid-sizing.css">
-<link rel="stylesheet" href="css/09-theme.css">
+<link rel="stylesheet" href="./css/01-base.css">
+<link rel="stylesheet" href="./css/02-controls.css">
+<link rel="stylesheet" href="./css/03-game-stage.css">
+<link rel="stylesheet" href="./css/04-scene-3d.css">
+<link rel="stylesheet" href="./css/05-scene-3d-compact.css">
+<link rel="stylesheet" href="./css/06-grid-2d.css">
+<link rel="stylesheet" href="./css/07-grid-visibility.css">
+<link rel="stylesheet" href="./css/08-grid-sizing.css">
+<link rel="stylesheet" href="./css/09-theme.css">
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 
@@ -165,6 +165,13 @@
         <div class="control-label">Grid Size</div>
         <select id="sel-grid-size"><option value="3">3 x 3</option><option value="4">4 x 4</option></select>
       </div>
+      <div class="control-row" id="row-grid-scale">
+        <div class="control-label">Grid Cell Size<small>physical size of the squares</small></div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <input type="range" id="rng-grid-scale" min="80" max="150" step="5" value="100" style="width:120px">
+          <span class="range-display" id="disp-grid-scale">100%</span>
+        </div>
+      </div>
       <div class="control-row" id="row-3d-speed" style="display:none">
         <div class="control-label">Rotation Speed</div>
         <div style="display:flex;align-items:center;gap:10px">
@@ -311,9 +318,20 @@
               <span class="range-display" id="disp-match-rate">30%</span>
             </div>
           </div>
+          <div class="panel-title" style="margin-top:16px;color:var(--amber)">Voice Engine</div>
           <div class="control-row">
-            <div class="control-label">Audio Voice</div>
+            <div class="control-label">Voice</div>
             <select id="sel-voice" style="max-width:140px"></select>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Pitch</div>
+            <input type="range" id="rng-pitch" min="0.5" max="2" step="0.1" value="1" style="width:100px">
+            <span class="range-display" id="disp-pitch">1.0</span>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Rate</div>
+            <input type="range" id="rng-rate" min="0.5" max="2" step="0.1" value="1" style="width:100px">
+            <span class="range-display" id="disp-rate">1.0</span>
           </div>
           <div class="control-row">
             <div>
@@ -321,6 +339,40 @@
               <small style="display:block;color:var(--text-dim);font-size:.62rem;line-height:1.35;max-width:320px;margin-top:3px">Split auditory stimuli independently to left and right audio channels</small>
             </div>
             <label class="toggle-switch"><input type="checkbox" id="chk-dichotic"><span class="toggle-slider"></span></label>
+          </div>
+          <div class="panel-title" style="margin-top:16px;color:var(--red)">Affective Background Audio</div>
+          <div class="control-row">
+            <div class="control-label">Background Audio</div>
+            <label class="toggle-switch"><input type="checkbox" id="chk-bg-audio"><span class="toggle-slider"></span></label>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Sound Type</div>
+            <select id="sel-bg-audio" style="max-width:190px">
+              <option value="tension">Tension Drone (synthetic)</option>
+              <option value="jumpscare">Jumpscare Stabs (synthetic)</option>
+              <option value="baby_crying">Baby Crying (asset)</option>
+              <option value="screaming">Screaming (asset)</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Volume</div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="range" id="rng-bg-volume" min="0" max="100" value="40" style="width:100px">
+              <span class="range-display" id="disp-bg-volume">40%</span>
+            </div>
+          </div>
+          <div class="panel-title green" style="margin-top:16px">Display &amp; HUD</div>
+          <div class="control-row">
+            <div class="control-label">Show Timer</div>
+            <label class="toggle-switch"><input type="checkbox" id="chk-show-timer" checked><span class="toggle-slider"></span></label>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Show Trial Counter</div>
+            <label class="toggle-switch"><input type="checkbox" id="chk-show-trial" checked><span class="toggle-slider"></span></label>
+          </div>
+          <div class="control-row">
+            <div class="control-label">Show Live Accuracy</div>
+            <label class="toggle-switch"><input type="checkbox" id="chk-show-accuracy" checked><span class="toggle-slider"></span></label>
           </div>
           <div class="panel-title green" style="margin-top:16px">Active Modalities</div>
           <div class="stimuli-grid" id="stimuli-grid">
@@ -445,16 +497,16 @@
   </div>
 </div>
 
-<script src="js/00-dom.js"></script>
-<script src="js/01-stimuli.js"></script>
-<script src="js/02-words.js"></script>
-<script src="js/03-scoring.js"></script>
-<script src="js/04-audio.js"></script>
-<script src="js/05-stats.js"></script>
-<script src="js/06-grid-3d.js"></script>
-<script src="js/07-engine.js"></script>
-<script src="js/08-app.js"></script>
-<script src="js/09-theme.js"></script>
-<script src="js/10-custom-words.js"></script>
+<script src="./js/00-dom.js"></script>
+<script src="./js/01-stimuli.js"></script>
+<script src="./js/02-words.js"></script>
+<script src="./js/03-scoring.js"></script>
+<script src="./js/04-audio.js"></script>
+<script src="./js/05-stats.js"></script>
+<script src="./js/06-grid-3d.js"></script>
+<script src="./js/07-engine.js"></script>
+<script src="./js/08-app.js"></script>
+<script src="./js/09-theme.js"></script>
+<script src="./js/10-custom-words.js"></script>
 </body>
 </html>

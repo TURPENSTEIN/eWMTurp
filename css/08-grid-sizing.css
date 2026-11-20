@@ -1,8 +1,11 @@
 /* Deterministic 2D grid/session layout. */
+/* Physical cell-size scaling: the whole square grows, and the cells and the
+   images inside it grow with it, without breaking the aspect ratio. */
+:root { --grid-scale: 1; }
 #grid-2d {
   display:none !important;
-  width:min(72vh,72vw,100%);
-  height:min(72vh,72vw,100%);
+  width:min(calc(72vh * var(--grid-scale, 1)), calc(72vw * var(--grid-scale, 1)), 100%);
+  height:min(calc(72vh * var(--grid-scale, 1)), calc(72vw * var(--grid-scale, 1)), 100%);
   aspect-ratio:1 / 1;
   flex:0 0 auto;
   flex-shrink:0;
