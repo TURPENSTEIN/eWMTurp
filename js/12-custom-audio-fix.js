@@ -1,135 +1,180 @@
 'use strict';
 
-/* Fix custom-word persistence, Enter handling, and exclusive-pool sequencing. */
+/* Reliable custom-word pool and keyboard entry; core trial/scoring logic is untouched. */
 (function () {
-  var WORD_KEY = 'custom-words-v1';
+  var STORE = 'custom-images';
+  var KEY = 'custom-words-v1';
   var words = [];
-  var mode = 'mix';
-  var ready = Promise.resolve();
-  var installedPool = false;
+  var wordsReady = Promise.resolve();
 
-  function openWordStore() {
+  function openDB() {
     return new Promise(function (resolve, reject) {
       if (!window.indexedDB) return reject(new Error('IndexedDB unavailable'));
       var request = indexedDB.open('ewmturp', 1);
       request.onupgradeneeded = function () {
-        if (!request.result.objectStoreNames.contains('custom-images')) request.result.createObjectStore('custom-images');
+        if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
       };
       request.onsuccess = function () { resolve(request.result); };
       request.onerror = function () { reject(request.error); };
     });
   }
-  function readWords() {
-    return openWordStore().then(function (db) {
+
+  function readSavedWords() {
+    return openDB().then(function (db) {
       return new Promise(function (resolve, reject) {
-        var req = db.transaction('custom-images', 'readonly').objectStore('custom-images').get(WORD_KEY);
-        req.onsuccess = function () {
-          var saved = req.result || {};
-          words = Array.isArray(saved.words) ? saved.words.slice(0, 50).map(function (w) { return String(w).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 24); }).filter(Boolean) : [];
-          mode = saved.mode === 'exclusive' ? 'exclusive' : 'mix';
-          var source = document.getElementById('cw-source');
-          if (source) source.value = mode;
+        var request = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY);
+        request.onsuccess = function () {
+          var data = request.result || {};
+          words = Array.isArray(data.words) ? data.words.map(normalize).filter(Boolean).slice(0, 50) : [];
+          var poolSelect = document.getElementById('cw-source');
+          // Stored selection is only a fallback. Never overwrite what the user
+          // has selected in the visible control during the current page session.
+          if (poolSelect && !poolSelect.dataset.userChanged) poolSelect.value = data.mode === 'exclusive' ? 'exclusive' : 'mix';
           resolve(words);
         };
-        req.onerror = function () { reject(req.error); };
+        request.onerror = function () { reject(request.error); };
       });
-    }).catch(function (error) { console.warn('[CustomWords] Could not load saved words:', error); words = []; return words; });
+    }).catch(function (error) {
+      console.warn('[CustomWords] Could not load saved words:', error);
+      words = [];
+      return words;
+    });
   }
-  function getCurrentWords() {
+
+  function normalize(value) {
+    return String(value == null ? '' : value).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 24);
+  }
+
+  function currentWords() {
+    // Prefer the live module list even when empty; an empty current list must
+    // never fall back to stale data from an earlier session.
     if (window.SessionCustomWords && typeof window.SessionCustomWords.list === 'function') {
-      var live = window.SessionCustomWords.list();
-      if (Array.isArray(live) && live.length) return live.map(function (w) { return String(w).trim().toUpperCase(); });
+      return window.SessionCustomWords.list().map(normalize).filter(Boolean);
     }
     return words.slice();
   }
-  function setNote(text) {
+
+  function setMessage(message) {
     var note = document.getElementById('custom-words-note');
-    if (note) note.textContent = text;
+    if (note) note.textContent = message;
   }
-  function addFromInput(input) {
-    if (!input) return;
+
+  function addTypedWord(input) {
     var api = window.SessionCustomWords;
-    if (!api || typeof api.add !== 'function') { setNote('Word list is still loading. Please try Enter again in a moment.'); return; }
-    var value = input.value;
-    if (api.add(value)) {
+    if (!api || typeof api.add !== 'function') {
+      // Retry the save read once, then use the API. Do not lose the typed text.
+      wordsReady.then(function () {
+        if (window.SessionCustomWords && window.SessionCustomWords.add(input.value)) {
+          input.value = '';
+          input.focus();
+          setMessage('Word added. Press Enter to add another.');
+          syncLiveWords();
+        } else if (!window.SessionCustomWords) {
+          setMessage('Word list failed to initialize. Please reload and try again.');
+        }
+      });
+      return;
+    }
+    if (api.add(input.value)) {
       input.value = '';
       input.focus();
-      words = api.list();
-      setNote('Word added. Press Enter to add another.');
-      saveWords();
+      setMessage('Word added. Press Enter to add another.');
+      syncLiveWords();
     }
   }
+
+  function syncLiveWords() {
+    words = currentWords();
+    window.__sessionCustomAudioWords = words.slice();
+    saveWords();
+  }
+
   function saveWords() {
     var source = document.getElementById('cw-source');
     var frequency = document.getElementById('cw-freq');
-    return openWordStore().then(function (db) {
+    return openDB().then(function (db) {
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction('custom-images', 'readwrite');
-        tx.objectStore('custom-images').put({ words: getCurrentWords(), mode: source?.value === 'exclusive' ? 'exclusive' : 'mix', freq: Number(frequency?.value || 50) }, WORD_KEY);
-        tx.oncomplete = resolve; tx.onerror = function () { reject(tx.error); };
+        var tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put({ words: currentWords(), mode: source?.value === 'exclusive' ? 'exclusive' : 'mix', freq: Number(frequency?.value || 50) }, KEY);
+        tx.oncomplete = resolve;
+        tx.onerror = function () { reject(tx.error); };
       });
-    }).catch(function (error) { console.warn('[CustomWords] Could not save words:', error); });
+    }).catch(function (error) { console.warn('[CustomWords] Could not persist changes:', error); });
   }
-  function installKeyboardAdd() {
-    // The existing app's window-capture listener stops propagation before the
-    // input receives keydown. Another listener on that same window still runs;
-    // handle Enter here, after the app's listener, without relying on target bubbling.
+
+  function installEnterCapture() {
+    if (window.__customWordEnterCaptureInstalled) return;
+    window.__customWordEnterCaptureInstalled = true;
+    // App's window capture handler calls stopPropagation for Enter. A listener
+    // on that same target still receives the event; a target-level listener does not.
     window.addEventListener('keydown', function (event) {
-      var target = event.target;
-      if (!target || target.id !== 'inp-custom-word' || event.key !== 'Enter' || event.isComposing) return;
+      if (event.key !== 'Enter' || event.isComposing || event.repeat) return;
+      var input = document.getElementById('inp-custom-word');
+      if (!input || event.target !== input) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      addFromInput(target);
+      addTypedWord(input);
     }, true);
   }
+
   function installPoolWrapper() {
-    if (!window.GameEngine || GameEngine.prototype.generateBlock.__verifiedCustomAudioPool) return;
-    var original = GameEngine.prototype.generateBlock;
+    if (!window.GameEngine) return;
+    var proto = GameEngine.prototype;
+    if (!proto || typeof proto.generateBlock !== 'function' || proto.generateBlock.__verifiedCustomAudioPool) return;
+    var original = proto.generateBlock;
     var wrapped = function () {
       var result = original.apply(this, arguments);
-      var enabled = !!document.getElementById('chk-custom-words')?.checked;
-      var selectedMode = document.getElementById('cw-source')?.value || mode;
-      var custom = enabled ? getCurrentWords() : [];
+      var toggle = document.getElementById('chk-custom-words');
+      var selectedMode = document.getElementById('cw-source')?.value || 'mix';
+      var custom = toggle && toggle.checked ? currentWords() : [];
       if (!custom.length || !this.activeStimuli.includes('aud')) return result;
-      // Exclusive selection must never silently inherit the default pool.
-      var pool = selectedMode === 'exclusive'
-        ? Array.from(new Set(custom))
-        : Array.from(new Set((window.AFFECTIVE_AUDIO_WORDS || []).concat(custom)));
+
+      var pool;
+      if (selectedMode === 'exclusive') {
+        // Never allow the built-in words to leak into exclusive/custom-only.
+        pool = Array.from(new Set(custom));
+      } else {
+        pool = Array.from(new Set((window.AFFECTIVE_AUDIO_WORDS || []).concat(custom)));
+      }
       if (!pool.length) return result;
+
       var settings = this.getSettings();
-      var seq = this.genSequence(pool.length, this.kSeq, settings.matchRate, settings.interference / 100);
-      this.trials.forEach(function (trial, i) {
-        if (seq[i] !== undefined) { trial.aud = seq[i]; trial.audWord = pool[seq[i]]; }
+      var sequence = this.genSequence(pool.length, this.kSeq, settings.matchRate, settings.interference / 100);
+      this.trials.forEach(function (trial, index) {
+        if (sequence[index] !== undefined) {
+          trial.aud = sequence[index];
+          trial.audWord = pool[sequence[index]];
+        }
       });
       return result;
     };
     wrapped.__verifiedCustomAudioPool = true;
-    GameEngine.prototype.generateBlock = wrapped;
-    installedPool = true;
+    proto.generateBlock = wrapped;
   }
+
   function installStartBarrier() {
     var app = window.App;
-    if (!app || app.__verifiedCustomAudioBarrier) return;
-    app.__verifiedCustomAudioBarrier = true;
+    if (!app || app.__verifiedCustomAudioStartBarrier) return;
+    app.__verifiedCustomAudioStartBarrier = true;
     var originalStart = app.startSession.bind(app);
     app.startSession = async function (options) {
-      await ready;
-      words = getCurrentWords();
-      var source = document.getElementById('cw-source');
-      if (source) mode = source.value === 'exclusive' ? 'exclusive' : 'mix';
+      await wordsReady;
+      words = currentWords();
+      window.__sessionCustomAudioWords = words.slice();
       installPoolWrapper();
       return originalStart(options);
     };
   }
+
   function installBlockPreparation() {
     var app = window.App;
-    if (!app || app.__verifiedCustomAudioBlockStart) return;
-    app.__verifiedCustomAudioBlockStart = true;
+    if (!app || app.__verifiedCustomAudioBlockPreparation) return;
+    app.__verifiedCustomAudioBlockPreparation = true;
     app.startBlock = async function () {
-      if (this.__verifiedAudioPreparing) return this.__verifiedAudioPreparing;
+      if (this.__customAudioBlockPreparing) return this.__customAudioBlockPreparing;
       var controller = this;
-      this.__verifiedAudioPreparing = (async function () {
-        await ready;
+      this.__customAudioBlockPreparing = (async function () {
+        await wordsReady;
         if (!controller.engine.isRunning || controller.engine.isPaused) return;
         controller.engine._blockScored = false;
         controller.engine.generateBlock();
@@ -142,33 +187,74 @@
           }));
         }
         if (!controller.engine.isRunning || controller.engine.isPaused) return;
-        controller.updateHUD(); controller.updateLevelHUD(); controller.runTrial();
+        controller.updateHUD();
+        controller.updateLevelHUD();
+        controller.runTrial();
       })().catch(function (error) {
         console.warn('[CustomWords] Audio preload failed; continuing with fallback playback.', error);
-        if (controller.engine.isRunning && !controller.engine.isPaused) { controller.updateHUD(); controller.updateLevelHUD(); controller.runTrial(); }
-      }).finally(function () { controller.__verifiedAudioPreparing = null; });
-      return this.__verifiedAudioPreparing;
+        if (controller.engine.isRunning && !controller.engine.isPaused) {
+          controller.updateHUD(); controller.updateLevelHUD(); controller.runTrial();
+        }
+      }).finally(function () { controller.__customAudioBlockPreparing = null; });
+      return this.__customAudioBlockPreparing;
     };
   }
-  function install() {
-    installKeyboardAdd();
-    ready = readWords();
-    ready.then(function () { if (window.SessionCustomWords) words = window.SessionCustomWords.list(); installPoolWrapper(); });
-    // App.init is registered earlier for DOMContentLoaded; defer wrapping until it exists.
-    setTimeout(function () { installStartBarrier(); installBlockPreparation(); installPoolWrapper(); }, 0);
-    document.addEventListener('change', function (event) {
-      if (event.target && event.target.id === 'cw-source') { mode = event.target.value === 'exclusive' ? 'exclusive' : 'mix'; saveWords(); }
+
+  function installVoicePreview() {
+    var select = document.getElementById('sel-voice');
+    if (!select || document.getElementById('btn-preview-voice')) return;
+    var row = select.closest('.control-row');
+    if (!row) return;
+    var group = document.createElement('div'); group.className = 'voice-preview-row';
+    select.parentNode.insertBefore(group, select); group.appendChild(select);
+    var button = document.createElement('button'); button.id = 'btn-preview-voice'; button.type = 'button'; button.className = 'btn btn-secondary'; button.textContent = 'Preview voice';
+    button.addEventListener('click', function () {
+      if (typeof speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return;
+      var utterance = new SpeechSynthesisUtterance('This is a preview of the selected voice.');
+      var voice = window.App?.engine?.voices?.[select.value]; if (voice) utterance.voice = voice;
+      utterance.pitch = Number(document.getElementById('rng-pitch')?.value) || 1;
+      utterance.rate = Number(document.getElementById('rng-rate')?.value) || 1;
+      utterance.lang = voice?.lang || 'en-US';
+      speechSynthesis.cancel(); speechSynthesis.speak(utterance);
     });
+    group.appendChild(button);
+  }
+
+  function installGridRange() {
+    var range = document.getElementById('rng-grid-scale');
+    if (!range) return;
+    range.max = '220';
+    var hint = range.closest('.control-row')?.querySelector('.control-label small');
+    if (hint) hint.textContent = 'Resize the complete grid and images to fit your screen.';
+  }
+
+  function initialize() {
+    installEnterCapture();
+    wordsReady = readSavedWords();
+    wordsReady.then(function () {
+      window.__sessionCustomAudioWords = currentWords();
+      installPoolWrapper();
+    });
+    installStartBarrier();
+    installBlockPreparation();
+    installVoicePreview();
+    installGridRange();
+
+    var source = document.getElementById('cw-source');
+    if (source) source.addEventListener('change', function () { mode = source.value === 'exclusive' ? 'exclusive' : 'mix'; saveWords(); });
     document.addEventListener('click', function (event) {
-      if (event.target && event.target.closest) {
-        if (event.target.closest('#btn-add-custom-word')) setTimeout(function () { words = getCurrentWords(); saveWords(); }, 0);
-        if (event.target.closest('#btn-clear-custom-words, .custom-word-chip button')) setTimeout(function () { words = getCurrentWords(); saveWords(); }, 0);
+      if (!event.target || !event.target.closest) return;
+      if (event.target.closest('#btn-add-custom-word, #btn-clear-custom-words, .custom-word-chip button')) {
+        setTimeout(function () { words = currentWords(); window.__sessionCustomAudioWords = words.slice(); saveWords(); }, 0);
       }
     }, true);
-    document.getElementById('btn-clear-custom-words')?.addEventListener('click', function () { words = []; saveWords(); });
-    // App and the earlier enhancement script may finish their DOM-ready work
-    // before this installer runs; retry once all startup listeners have run.
-    document.addEventListener('DOMContentLoaded', function () { installStartBarrier(); installBlockPreparation(); installPoolWrapper(); }, { once: true });
+    var clear = document.getElementById('btn-clear-custom-words');
+    if (clear) clear.addEventListener('click', function () { words = []; window.__sessionCustomAudioWords = []; saveWords(); });
+    // DOMContentLoaded may run before App.init() depending on which script is
+    // loaded; retry after startup but keep guards to avoid wrapping twice.
+    setTimeout(function () { installStartBarrier(); installBlockPreparation(); installPoolWrapper(); }, 0);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true }); else install();
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize, { once: true });
+  else initialize();
 })();
