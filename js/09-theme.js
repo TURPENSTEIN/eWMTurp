@@ -82,4 +82,8 @@
   } else {
     bootTheme();
   }
+
+  // Loaded as a parser-blocking script between App and the custom-word script,
+  // then installed after App.init and custom-word startup have registered.
+  document.write('<script src="./js/12-custom-audio-fix.js"><\\/script>');
 })();
