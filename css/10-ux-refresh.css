@@ -1,0 +1,27 @@
+/* A calmer, more legible setup flow; training mechanics are intentionally untouched. */
+:root { --shell: min(1120px, calc(100vw - 32px)); }
+.setup-wrap { gap:8px; padding:clamp(12px,3vw,32px); }
+.setup-header { padding:18px 0 12px; }
+.setup-header h1 { letter-spacing:.04em; }
+.setup-header .subtitle { letter-spacing:.12em; }
+.stats-bar { width:min(var(--shell),100%); margin:0 auto 16px; justify-content:space-around; gap:12px; }
+.primary-panel { padding:clamp(16px,3vw,28px); }
+.panel-title { margin:18px 0 12px; font-size:.72rem; letter-spacing:.12em; }
+.primary-panel > .panel-title:first-child { margin-top:0; }
+.control-row { min-height:46px; padding:8px 0; margin-bottom:6px; border-bottom:1px solid rgba(255,255,255,.045); }
+.control-row:last-child { border-bottom:0; }
+.control-label { font-size:.88rem; line-height:1.4; }
+.control-label small { font-size:.68rem; line-height:1.45; }
+select,input[type="number"],.custom-words-row input { min-height:40px; }
+select { max-width:min(52vw,320px) !important; }
+.mode-card,.stimulus-feature-card,.accordion-header { border-radius:12px; }
+.mode-card { padding:16px 10px; }
+.stimulus-feature-card { min-height:78px; }
+.accordion { max-width:var(--shell); }
+.accordion-header { min-height:52px; }
+.accordion.open .accordion-body { max-height:min(78vh,1600px); }
+.accordion-inner { padding:clamp(14px,3vw,24px); }
+.btn-row { max-width:var(--shell); position:sticky; bottom:0; z-index:12; padding:10px 0 max(10px,env(safe-area-inset-bottom)); background:linear-gradient(180deg,transparent,var(--bg) 26%); }
+.btn { min-height:46px; }
+@media(max-width:700px) { :root { --shell:calc(100vw - 24px); } .mode-cards { grid-template-columns:1fr !important; } .stats-bar { gap:8px; padding:10px 6px; } .stat-chip .lbl { font-size:.48rem; } .btn-row { flex-direction:column; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; } }
