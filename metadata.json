@@ -1,0 +1,6 @@
+{
+  "name": "ATTENTIONAL SHIELD // eWMT",
+  "description": "Emotional Working Memory Training (eWMT) — Dual, Tri, and Quad N-Back cognitive training with affective stimuli and background audio distractors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
