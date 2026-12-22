@@ -49,6 +49,18 @@
     applyTheme(getPreferredTheme());
     const activeScreen = document.querySelector('.screen.active');
     button.style.display = activeScreen && activeScreen.id === 'screen-setup' ? 'inline-flex' : 'none';
+<<<<<<< HEAD:public/js/09-theme.js
+=======
+  };
+
+  const loadSessionAudioFix = () => {
+    if (document.querySelector('script[data-session-audio-fix]')) return;
+    const script = document.createElement('script');
+    script.src = './js/12-custom-audio-fix.js';
+    script.dataset.sessionAudioFix = 'true';
+    script.onerror = () => console.error('[ATTENTIONAL SHIELD] Could not load custom audio fix.');
+    document.body.appendChild(script);
+>>>>>>> 9fb957db323baa4ecc304e24f2c9eff49c6ae8c9:js/09-theme.js
   };
 
   const bootTheme = () => {
@@ -58,7 +70,11 @@
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bootTheme, { once:true });
+    // Inject after the rest of the page's scripts have parsed. App and the
+    // custom-word module are then available when the enhancement initializes.
+    document.addEventListener('DOMContentLoaded', loadSessionAudioFix, { once:true });
   } else {
     bootTheme();
+    loadSessionAudioFix();
   }
 })();
