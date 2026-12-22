@@ -3,7 +3,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   output: 'export',
   basePath: '/eWMTurp',
-assetPrefix: '/eWMTurp/',
+  assetPrefix: '/eWMTurp/',
   trailingSlash: true,
   reactStrictMode: true,
   eslint: {
